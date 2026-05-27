@@ -1,0 +1,591 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Скрытый транзит — модель vs хардкод</title>
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js"></script>
+<style>
+  * { box-sizing: border-box; }
+  body {
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    margin: 0;
+    background: #f5f5f7;
+    color: #222;
+    line-height: 1.45;
+  }
+  .container { max-width: 1200px; margin: 0 auto; padding: 20px; }
+  h1 { margin: 0 0 6px; font-size: 24px; }
+  .subtitle { color: #666; margin-bottom: 24px; font-size: 14px; }
+  .panel {
+    background: white; border-radius: 8px; padding: 20px; margin-bottom: 16px;
+    box-shadow: 0 1px 3px rgba(0,0,0,0.05);
+  }
+  .panel h2 {
+    margin: 0 0 14px; font-size: 17px; color: #333;
+    display: flex; align-items: center; gap: 8px;
+  }
+  .panel h2 .num {
+    background: #2a6fdb; color: white; width: 24px; height: 24px;
+    border-radius: 50%; display: inline-flex; align-items: center;
+    justify-content: center; font-size: 13px;
+  }
+  .grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 24px; }
+  @media (max-width: 768px) { .grid-2 { grid-template-columns: 1fr; } }
+  .note { color: #666; font-size: 13px; line-height: 1.55; margin-top: 12px; }
+  .formula {
+    font-family: "JetBrains Mono", "Courier New", monospace;
+    background: #f6f8fa; padding: 8px 12px; border-radius: 4px;
+    display: inline-block; font-size: 13px; color: #333;
+  }
+  code { font-family: "JetBrains Mono", "Courier New", monospace; font-size: 13px; }
+
+  /* form */
+  .field { margin-bottom: 12px; }
+  .field label { display: block; font-size: 12px; color: #666; margin-bottom: 4px; }
+  .field input, .field select {
+    width: 100%; padding: 9px; border: 1px solid #ccc; border-radius: 4px;
+    font-size: 15px; font-family: inherit;
+  }
+  .btn {
+    background: #2a6fdb; color: white; border: none; padding: 11px 22px;
+    border-radius: 4px; cursor: pointer; font-size: 14px; font-weight: 500;
+  }
+  .btn:hover { background: #1d5cbc; }
+
+  /* result box */
+  .result-box {
+    padding: 16px; border-radius: 6px; background: #f8f9fa; height: 100%;
+    display: flex; flex-direction: column; justify-content: center;
+  }
+  .result-p { font-size: 36px; font-weight: 700; margin-bottom: 4px; }
+  .result-p.transit { color: #c44; }
+  .result-p.normal  { color: #2a8a4f; }
+  .result-decision { font-size: 17px; font-weight: 600; color: #444; }
+  .result-comment  { font-size: 13px; color: #777; margin-top: 4px; }
+  .result-placeholder { color: #aaa; font-size: 14px; }
+
+  /* formula breakdown */
+  .breakdown {
+    margin-top: 18px;
+    background: #0f1419; color: #e8e8e8;
+    padding: 16px 20px; border-radius: 6px;
+    font-family: "JetBrains Mono", "Courier New", monospace; font-size: 13px;
+    line-height: 1.6; overflow-x: auto;
+  }
+  .breakdown .step {
+    color: #7da4d6; font-weight: 600; margin: 8px 0 4px;
+  }
+  .breakdown .pos { color: #f1a07a; }
+  .breakdown .neg { color: #7dc4e8; }
+  .breakdown .res { color: #b6e3a8; font-weight: 600; }
+  .breakdown .decision-line { margin-top: 8px; font-size: 14px; font-weight: 600; }
+  .breakdown .hr {
+    display: inline-block; width: 56ch;
+    border-bottom: 1px dashed #555; line-height: 0; height: 6px;
+  }
+
+  /* weights */
+  .weight-row {
+    display: flex; align-items: center; gap: 12px;
+    margin: 5px 0; font-family: "JetBrains Mono", monospace; font-size: 13px;
+  }
+  .weight-name { width: 170px; }
+  .weight-value { width: 60px; text-align: right; color: #333; }
+  .weight-bar-container {
+    flex: 1; height: 16px; background: #f0f1f3; border-radius: 2px;
+    position: relative; border-left: 1px solid #ccc; border-right: 1px solid #ccc;
+  }
+  .weight-bar-container::before {
+    content: ""; position: absolute; left: 50%; top: -2px; bottom: -2px;
+    border-left: 1px dashed #888;
+  }
+  .weight-bar { position: absolute; top: 0; bottom: 0; border-radius: 2px; }
+  .weight-bar.positive { left: 50%; background: #d94e4e; }
+  .weight-bar.negative { right: 50%; background: #4a8fbf; }
+
+  /* compare table */
+  table.compare { width: 100%; border-collapse: collapse; font-size: 14px; }
+  table.compare th, table.compare td {
+    padding: 10px 8px; text-align: left; border-bottom: 1px solid #eee;
+  }
+  table.compare th {
+    font-size: 11px; color: #888; text-transform: uppercase;
+    letter-spacing: 0.5px; font-weight: 600;
+  }
+  table.compare tr.winner { background: #f1faf3; }
+  table.compare tr.useless { background: #fff5f5; }
+  .acc-cell { display: flex; align-items: center; gap: 10px; }
+  .acc-text { font-family: monospace; font-weight: 600; min-width: 60px; }
+  .acc-bar {
+    flex: 1; max-width: 220px; height: 12px; background: #f0f1f3;
+    border-radius: 2px; overflow: hidden;
+  }
+  .acc-bar-fill { height: 100%; background: #2a6fdb; }
+  .strategy-note { color: #888; font-size: 12px; }
+
+  /* canvas */
+  .canvas-wrap { height: 380px; position: relative; }
+</style>
+</head>
+<body>
+<div class="container">
+
+  <h1>Скрытый транзит — модель против хардкода</h1>
+  <p class="subtitle">
+    Логистическая регрессия на 1000 синтетических отгрузок РФ → КЗ.
+    Входы: <code>days</code> в Казахстане и <code>cargo_type</code>. 11 параметров.
+    Цель — пощупать, где ML обгоняет хардкод и где упирается в Bayes-потолок.
+  </p>
+
+  <!-- 1. PREDICTOR -->
+  <div class="panel">
+    <h2><span class="num">1</span> Спросить модель напрямую</h2>
+    <div class="grid-2">
+      <div>
+        <div class="field">
+          <label>Дней в Казахстане</label>
+          <input id="inp-days" type="number" value="9" min="0" max="100" />
+        </div>
+        <div class="field">
+          <label>Тип груза</label>
+          <select id="inp-cargo"></select>
+        </div>
+        <button class="btn" onclick="doPredict()">Сверить с сервером</button>
+        <div class="note">
+          Меняй поля — формула пересчитывается живьём, прямо в браузере.
+          Кнопка отдельно дёргает FastAPI и сверяет: то же число или нет.
+          Должно совпасть до 9-го знака — это и доказывает, что "ML" =
+          одна арифметика на любом языке.
+        </div>
+      </div>
+      <div>
+        <div class="result-box" id="result-box">
+          <div class="result-placeholder">введи параметры — формула пересчитается живьём</div>
+        </div>
+      </div>
+    </div>
+    <pre class="breakdown" id="breakdown" style="display:none;"></pre>
+  </div>
+
+  <!-- 2. WEIGHTS -->
+  <div class="panel">
+    <h2><span class="num">2</span> Что выучила модель — 11 чисел</h2>
+    <div id="weights"></div>
+    <div class="note">
+      Эти числа — вся модель. На каждый тип груза — один вес.
+      Положительный (красный) = груз тянет в сторону "транзит".
+      Отрицательный (синий) = тянет в сторону "норм".
+      В проде эти 11 чисел вшиваются в C++/JSON. Никаких баз данных.
+    </div>
+  </div>
+
+  <!-- 3. COMPARE -->
+  <div class="panel">
+    <h2><span class="num">3</span> Сравнение стратегий на тех же данных</h2>
+    <table class="compare" id="compare-table"></table>
+    <div class="note">
+      <strong>Baseline</strong> = "всем нет". Ниже этой строки — стратегия мусор.
+      <strong>Идеальный оракул</strong> = хардкод с подсмотренной таблицей P(hidden|cargo).
+      Даже зная истину, он не достигает 100%: это <b>Bayes-предел</b> — внутренний
+      шум данных. <strong>ML</strong> обходит идеальный оракул, потому что использует
+      <code>days × cargo</code> совместно, а простой оракул — порознь.
+    </div>
+  </div>
+
+  <!-- 4. CURVES -->
+  <div class="panel">
+    <h2><span class="num">4</span> Кривые риска p(days) для каждого типа груза</h2>
+    <div class="canvas-wrap"><canvas id="curves-chart"></canvas></div>
+    <div class="note">
+      Каждая линия — выученная модель "вероятность транзита от длительности"
+      для одного типа груза. Электроника/автозапчасти выше — потому что они чаще транзит.
+      Зерно/мука/лес внизу — почти никогда. Горизонтальная пунктирная p=0.5 — где
+      модель меняет решение.
+    </div>
+  </div>
+
+  <!-- 5. SCATTER -->
+  <div class="panel">
+    <h2><span class="num">5</span> Каждая отгрузка точкой — где модель ошибается</h2>
+    <div class="canvas-wrap"><canvas id="scatter-chart"></canvas></div>
+    <div class="note">
+      Каждая точка — одна отгрузка. По X — days в КЗ, по Y — модельный p.
+      Красные — реальные транзиты, синие — реально не. Линия p=0.5 — решение модели.
+      Красные ниже линии (FN) и синие выше (FP) — это и есть ошибки. Они математически
+      неизбежны: признаки (days, cargo) их не различают.
+    </div>
+  </div>
+
+  <!-- 6. THRESHOLD SWEEP -->
+  <div class="panel">
+    <h2><span class="num">6</span> Trade-off: что меняется, когда крутишь cutoff</h2>
+    <div class="canvas-wrap"><canvas id="cutoff-chart"></canvas></div>
+    <div class="note">
+      Одна модель, та же. Меняется только порог отсечки p. Слева (низкий cutoff) —
+      ловим всё подозрительное (FP много, FN мало). Справа (высокий cutoff) — наоборот.
+      Это та самая "ручка для бизнеса", которой нет у бинарного хардкода.
+    </div>
+  </div>
+
+</div>
+
+<script>
+let modelData = null;
+
+async function fetchModel() {
+  const r = await fetch('/api/model');
+  modelData = await r.json();
+  renderWeights();
+  const sel = document.getElementById('inp-cargo');
+  Object.keys(modelData.w_cargo).forEach(c => {
+    const o = document.createElement('option');
+    o.value = c; o.textContent = c;
+    sel.appendChild(o);
+  });
+  // live-обновление формулы при любом изменении
+  document.getElementById('inp-days').addEventListener('input', updateLive);
+  document.getElementById('inp-cargo').addEventListener('change', updateLive);
+  updateLive();
+}
+
+// --- ЖИВОЙ ПЕРЕСЧЁТ ФОРМУЛЫ В БРАУЗЕРЕ ---
+// здесь нет вызовов API: все 11 чисел модели уже у нас в modelData.
+// логика та же, что в backend.py / ml_cpp_equivalent.cpp / ml_predict.py.
+function computeP(days, cargo) {
+  const wd = modelData.w_days;
+  const wc = modelData.w_cargo[cargo];
+  const b  = modelData.b;
+  const dn = modelData.days_normalize;
+
+  const term_b     = b;
+  const term_days  = wd * (days / dn);
+  const term_cargo = wc;
+  const z          = term_b + term_days + term_cargo;
+  const exp_neg_z  = Math.exp(-z);
+  const p          = 1 / (1 + exp_neg_z);
+
+  return { wd, wc, dn, term_b, term_days, term_cargo, z, exp_neg_z, p };
+}
+
+function signed(x, digits = 3) {
+  const s = Math.abs(x).toFixed(digits);
+  return (x >= 0 ? '+' : '−') + s;
+}
+
+function colored(x, digits = 3) {
+  const cls = x >= 0 ? 'pos' : 'neg';
+  return `<span class="${cls}">${signed(x, digits)}</span>`;
+}
+
+function renderBreakdown(days, cargo) {
+  const c = computeP(days, cargo);
+  const decisionText = c.p > 0.5 ? 'СКРЫТЫЙ ТРАНЗИТ' : 'норм';
+  const decisionCls  = c.p > 0.5 ? 'pos' : 'res';
+
+  return `
+<span class="step">Шаг 1. Линейная оценка z = b + w_days · (days/30) + w_cargo</span>
+
+  bias  b                       = ${colored(c.term_b)}
+  w_days · (days / ${c.dn})         = ${signed(c.wd)} · (${days} / ${c.dn})  = ${colored(c.term_days)}
+  w_cargo "${cargo}"            = ${colored(c.term_cargo)}
+  <span class="hr"></span>
+  z = ${colored(c.term_b)} + (${colored(c.term_days)}) + (${colored(c.term_cargo)})
+    = <span class="res">${signed(c.z)}</span>
+
+<span class="step">Шаг 2. Жмём z в вероятность через sigmoid</span>
+
+  p = 1 / (1 + exp(−z))
+    = 1 / (1 + exp(${signed(-c.z)}))
+    = 1 / (1 + ${c.exp_neg_z.toFixed(4)})
+    = 1 / ${(1 + c.exp_neg_z).toFixed(4)}
+    = <span class="res">${c.p.toFixed(4)}</span>
+
+<span class="step">Шаг 3. Решение по правилу "p &gt; 0.5"</span>
+
+  p = ${c.p.toFixed(4)} ${c.p > 0.5 ? '&gt;' : '≤'} 0.5  →  <span class="${decisionCls} decision-line">${decisionText}</span>`;
+}
+
+function renderHero(p) {
+  const box = document.getElementById('result-box');
+  const cls = p > 0.5 ? 'transit' : 'normal';
+  const decision = p > 0.5 ? 'СКРЫТЫЙ ТРАНЗИТ' : 'норм';
+  let comment;
+  if      (p > 0.95) comment = 'почти точно транзит';
+  else if (p > 0.70) comment = 'скорее транзит';
+  else if (p > 0.55) comment = 'вроде транзит, но неуверенна';
+  else if (p > 0.45) comment = 'не знает (p ≈ 0.5)';
+  else if (p > 0.30) comment = 'вроде не транзит, но неуверенна';
+  else if (p > 0.05) comment = 'скорее не транзит';
+  else               comment = 'почти точно не транзит';
+  box.innerHTML = `
+    <div class="result-p ${cls}">p = ${p.toFixed(3)}</div>
+    <div class="result-decision">${decision}</div>
+    <div class="result-comment">${comment}</div>`;
+}
+
+function updateLive() {
+  if (!modelData) return;
+  const days  = parseFloat(document.getElementById('inp-days').value);
+  const cargo = document.getElementById('inp-cargo').value;
+  if (Number.isNaN(days) || !cargo) return;
+  const { p } = computeP(days, cargo);
+  renderHero(p);
+  const brk = document.getElementById('breakdown');
+  brk.style.display = 'block';
+  brk.innerHTML = renderBreakdown(days, cargo);
+}
+
+function renderWeights() {
+  const root = document.getElementById('weights');
+  const cargo_entries = Object.entries(modelData.w_cargo)
+    .sort((a, b) => b[1] - a[1]);
+  const all = [
+    [`days/30 (×${(modelData.w_days/30).toFixed(4)} на день)`, modelData.w_days],
+    ...cargo_entries,
+    ['(bias b)', modelData.b],
+  ];
+  const max_abs = Math.max(...all.map(([, v]) => Math.abs(v)));
+  root.innerHTML = all.map(([name, val]) => {
+    const cls = val >= 0 ? 'positive' : 'negative';
+    const pct = (Math.abs(val) / max_abs) * 50;
+    return `
+      <div class="weight-row">
+        <div class="weight-name">${name}</div>
+        <div class="weight-value">${val >= 0 ? '+' : ''}${val.toFixed(3)}</div>
+        <div class="weight-bar-container">
+          <div class="weight-bar ${cls}" style="width:${pct}%"></div>
+        </div>
+      </div>`;
+  }).join('');
+}
+
+// Кнопка теперь сверяет браузерный расчёт с серверным (FastAPI).
+// Совпадение цифр доказывает: модель — это просто арифметика,
+// её можно гонять где угодно (C++, Python, JS, GPU) и получать тот же ответ.
+async function doPredict() {
+  const days  = parseFloat(document.getElementById('inp-days').value);
+  const cargo = document.getElementById('inp-cargo').value;
+  const local = computeP(days, cargo);
+
+  const r = await fetch('/api/predict', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ days, cargo }),
+  });
+  const remote = await r.json();
+
+  const diff = Math.abs(local.p - remote.p);
+  const ok = diff < 1e-9;
+  const msg = ok
+    ? `✓ браузер и сервер дали одинаковое p (разница ${diff.toExponential(2)}).
+       значит JS и Python считают одно и то же.`
+    : `✗ расхождение ${diff.toExponential(2)} — что-то рассинхронизировано`;
+
+  const box = document.getElementById('result-box');
+  const old = box.querySelector('.verify-line');
+  if (old) old.remove();
+  const div = document.createElement('div');
+  div.className = 'verify-line';
+  div.style.cssText = `margin-top:10px; padding-top:8px; border-top:1px dashed #ccc;
+                       font-size:12px; color:${ok ? '#2a8a4f' : '#c44'};`;
+  div.textContent = msg;
+  box.appendChild(div);
+}
+
+async function fetchCompare() {
+  const r = await fetch('/api/compare');
+  const data = await r.json();
+  const tbl = document.getElementById('compare-table');
+  const max_correct = Math.max(...data.strategies.map(s => s.correct));
+  const baseline_correct = data.strategies.find(s => s.name.startsWith('Baseline')).correct;
+  tbl.innerHTML = `
+    <thead><tr><th>Стратегия</th><th>Точность</th><th>FP</th><th>FN</th></tr></thead>
+    <tbody>
+    ${data.strategies.map(s => {
+      const acc = 100 * s.correct / data.n;
+      let row_cls = '';
+      if (s.correct === max_correct) row_cls = 'winner';
+      else if (s.correct <= baseline_correct && !s.name.startsWith('Baseline')) row_cls = 'useless';
+      return `
+        <tr class="${row_cls}">
+          <td><div>${s.name}</div><div class="strategy-note">${s.note}</div></td>
+          <td>
+            <div class="acc-cell">
+              <span class="acc-text">${acc.toFixed(1)}%</span>
+              <div class="acc-bar"><div class="acc-bar-fill" style="width:${acc}%"></div></div>
+            </div>
+          </td>
+          <td>${s.fp}</td>
+          <td>${s.fn}</td>
+        </tr>`;
+    }).join('')}
+    </tbody>`;
+}
+
+const CARGO_COLORS = {
+  'электроника': '#d94e4e',
+  'бытовая техника': '#e88862',
+  'автозапчасти': '#cf6e2c',
+  'химия': '#c5a73a',
+  'металлопрокат': '#7da43b',
+  'удобрения': '#5d8e3f',
+  'мука': '#4a8fbf',
+  'зерно': '#2c5d8e',
+  'лес': '#3a4c89',
+};
+
+// pluggable threshold line drawer
+const thrLinePlugin = {
+  id: 'thrLine',
+  afterDraw(chart) {
+    const {ctx, chartArea, scales} = chart;
+    if (!scales.y) return;
+    const y = scales.y.getPixelForValue(0.5);
+    ctx.save();
+    ctx.strokeStyle = '#888';
+    ctx.setLineDash([4, 4]);
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(chartArea.left, y);
+    ctx.lineTo(chartArea.right, y);
+    ctx.stroke();
+    ctx.fillStyle = '#888';
+    ctx.font = '11px monospace';
+    ctx.fillText('p = 0.5 (граница решения)', chartArea.left + 5, y - 4);
+    ctx.restore();
+  }
+};
+
+async function drawCurves() {
+  const r = await fetch('/api/curves');
+  const data = await r.json();
+  const ctx = document.getElementById('curves-chart').getContext('2d');
+  const datasets = Object.entries(data).map(([cargo, pts]) => ({
+    label: cargo,
+    data: pts,
+    borderColor: CARGO_COLORS[cargo] || '#888',
+    backgroundColor: CARGO_COLORS[cargo] || '#888',
+    borderWidth: 2,
+    fill: false,
+    pointRadius: 0,
+    tension: 0.1,
+  }));
+  new Chart(ctx, {
+    type: 'line',
+    data: { datasets },
+    options: {
+      responsive: true, maintainAspectRatio: false,
+      interaction: { intersect: false, mode: 'index' },
+      scales: {
+        x: { type: 'linear', title: { display: true, text: 'days в КЗ' } },
+        y: { min: 0, max: 1, title: { display: true, text: 'p(транзит)' } },
+      },
+      plugins: { legend: { position: 'right' } },
+    },
+    plugins: [thrLinePlugin],
+  });
+}
+
+async function drawScatter() {
+  const r = await fetch('/api/scatter');
+  const data = await r.json();
+  const ctx = document.getElementById('scatter-chart').getContext('2d');
+  const transit = data.filter(d => d.actual === 1)
+                      .map(d => ({x: d.days + (Math.random()-0.5)*0.6, y: d.p, id: d.id, cargo: d.cargo}));
+  const norm = data.filter(d => d.actual === 0)
+                    .map(d => ({x: d.days + (Math.random()-0.5)*0.6, y: d.p, id: d.id, cargo: d.cargo}));
+  new Chart(ctx, {
+    type: 'scatter',
+    data: {
+      datasets: [
+        {
+          label: `Реально транзит (${transit.length})`,
+          data: transit,
+          backgroundColor: 'rgba(217, 78, 78, 0.55)',
+          pointRadius: 4,
+        },
+        {
+          label: `Реально НЕ транзит (${norm.length})`,
+          data: norm,
+          backgroundColor: 'rgba(74, 143, 191, 0.45)',
+          pointRadius: 4,
+        },
+      ],
+    },
+    options: {
+      responsive: true, maintainAspectRatio: false,
+      scales: {
+        x: { type: 'linear', title: { display: true, text: 'days в КЗ' } },
+        y: { min: -0.02, max: 1.02, title: { display: true, text: 'p модели' } },
+      },
+      plugins: {
+        tooltip: {
+          callbacks: {
+            label: (item) => {
+              const d = item.raw;
+              return `${d.id}: cargo=${d.cargo}, days=${d.x.toFixed(0)}, p=${d.y.toFixed(3)}`;
+            }
+          }
+        }
+      }
+    },
+    plugins: [thrLinePlugin],
+  });
+}
+
+async function drawCutoffSweep() {
+  const r = await fetch('/api/threshold-sweep');
+  const data = await r.json();
+  const ctx = document.getElementById('cutoff-chart').getContext('2d');
+  new Chart(ctx, {
+    type: 'line',
+    data: {
+      labels: data.map(d => d.threshold.toFixed(2)),
+      datasets: [
+        {
+          label: 'Точность (correct/1000)',
+          data: data.map(d => 100 * d.correct / 1000),
+          borderColor: '#2a8a4f', borderWidth: 2, fill: false, pointRadius: 0, tension: 0.2,
+          yAxisID: 'y',
+        },
+        {
+          label: 'False positives',
+          data: data.map(d => d.fp),
+          borderColor: '#d94e4e', borderWidth: 2, fill: false, pointRadius: 0, tension: 0.2,
+          yAxisID: 'y1',
+        },
+        {
+          label: 'False negatives',
+          data: data.map(d => d.fn),
+          borderColor: '#4a8fbf', borderWidth: 2, fill: false, pointRadius: 0, tension: 0.2,
+          yAxisID: 'y1',
+        },
+      ],
+    },
+    options: {
+      responsive: true, maintainAspectRatio: false,
+      interaction: { intersect: false, mode: 'index' },
+      scales: {
+        x: { title: { display: true, text: 'cutoff (порог отсечки p)' },
+             ticks: { maxTicksLimit: 11 } },
+        y:  { position: 'left',  min: 0, max: 100,
+              title: { display: true, text: 'точность, %' } },
+        y1: { position: 'right', min: 0, max: 500,
+              title: { display: true, text: 'FP / FN, штук' },
+              grid: { drawOnChartArea: false } },
+      },
+    },
+  });
+}
+
+(async function init() {
+  await fetchModel();
+  await fetchCompare();
+  await drawCurves();
+  await drawScatter();
+  await drawCutoffSweep();
+})();
+</script>
+</body>
+</html>
